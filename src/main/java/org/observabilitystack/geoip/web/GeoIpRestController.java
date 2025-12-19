@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,10 +61,31 @@ public class GeoIpRestController {
 
     @CrossOrigin(methods = { RequestMethod.GET, RequestMethod.HEAD }, allowedHeaders = GeoIpEntryHttpHeaders.X_GEOIP_ADDRESS)
     @GetMapping("/")
-    public ResponseEntity<Void> handleHeader(
-            @RequestHeader(name = GeoIpEntryHttpHeaders.X_GEOIP_ADDRESS, required = false) InetAddress address) {
-        if (address != null) {
-            Optional<GeoIpEntry> result = geolocations.lookup(address);
+    public ResponseEntity<?> handleRoot(
+            @RequestHeader(name = GeoIpEntryHttpHeaders.X_GEOIP_ADDRESS, required = false) InetAddress headerAddress,
+            @RequestParam(name = "ip", required = false) String ipParam) {
+
+        // 优先处理查询参数 ?ip=...
+        if (ipParam != null && !ipParam.trim().isEmpty()) {
+            try {
+                InetAddress address = InetAddress.getByName(ipParam.trim());
+                Optional<GeoIpEntry> result = geolocations.lookup(address);
+
+                if (result.isPresent()) {
+                    return ResponseEntity.ok()
+                            .headers(new GeoIpEntryLinkHttpHeaders(address, result.get()))
+                            .body(result.get());
+                } else {
+                    return ResponseEntity.notFound().build();
+                }
+            } catch (Exception e) {
+                throw new InvalidIpAddressException("Invalid IP address in query parameter: " + ipParam);
+            }
+        }
+
+        // 然后处理Header
+        if (headerAddress != null) {
+            Optional<GeoIpEntry> result = geolocations.lookup(headerAddress);
 
             if (result.isPresent()) {
                 return ResponseEntity.noContent()
@@ -97,19 +119,19 @@ public class GeoIpRestController {
     @RequestMapping(path = "/", method = RequestMethod.POST, consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Map<String, GeoIpEntry>> multiLookup(@RequestBody InetAddress[] ipAddresses) {
         if (ipAddresses.length > 100) {
-        	throw new TooManyAddressesException("Only 100 address requests allowed at once");
+            throw new TooManyAddressesException("Only 100 address requests allowed at once");
         }
-        
+
         Map<String, GeoIpEntry> entries = new TreeMap<>();
         for (InetAddress address : ipAddresses) {
-			Optional<GeoIpEntry> entry = geolocations.lookup(address);
-			if (entry.isPresent()) {
-				entries.put(address.getHostAddress(), entry.get());
-			}
-		}
+            Optional<GeoIpEntry> entry = geolocations.lookup(address);
+            if (entry.isPresent()) {
+                entries.put(address.getHostAddress(), entry.get());
+            }
+        }
         return ResponseEntity.ok(entries);
     }
-    
+
     @ExceptionHandler(TooManyAddressesException.class)
     @ResponseBody
     @ResponseStatus(HttpStatus.BAD_REQUEST)
